@@ -1,0 +1,81 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  godot:
+    name: Godot smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot 4.8
+        run: |
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.8-stable_linux.x86_64
+      - name: Import and parse project
+        run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --editor --path . --quit-after 10
+      - name: Run world, editing, and save smoke test
+        run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --path . res://Tests/SmokeTest.tscn
+      - name: Run main menu
+        run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --path . --quit-after 20
+
+  launcher:
+    name: Windows game and launcher build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Download Godot 4.8 and Windows export template
+        shell: pwsh
+        run: |
+          $godotArchive = Join-Path $env:TEMP "godot.zip"
+          $godotDirectory = Join-Path $env:TEMP "godot"
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip" -OutFile $godotArchive
+          Expand-Archive $godotArchive $godotDirectory -Force
+          $env:GODOT = Join-Path $godotDirectory "Godot_v4.8-stable_win64.exe"
+
+          $templatesArchive = Join-Path $env:TEMP "godot-templates.tpz"
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz" -OutFile $templatesArchive
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($templatesArchive)
+          $templateDirectory = Join-Path $env:APPDATA "Godot/export_templates/4.8.stable"
+          New-Item -ItemType Directory -Force $templateDirectory | Out-Null
+          foreach ($entryName in @("templates/version.txt", "templates/windows_release_x86_64.exe")) {
+            $entry = $archive.GetEntry($entryName)
+            if ($null -eq $entry) { throw "Missing Godot export template: $entryName" }
+            $destination = Join-Path $templateDirectory (Split-Path $entryName -Leaf)
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination, $true)
+          }
+          $archive.Dispose()
+          "GODOT=$env:GODOT" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Export Windows game
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force Build/Game | Out-Null
+          & $env:GODOT --headless --editor --path . --quit-after 10
+          if ($LASTEXITCODE -ne 0) { throw "Godot project validation failed." }
+          & $env:GODOT --headless --path . --export-release "Windows Desktop" "Build/Game/Blockverse.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Windows game export failed." }
+      - name: Publish standalone Windows launcher
+        run: dotnet publish Launcher/BlockverseLauncher.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o Build/Launcher
+      - name: Create portable package
+        shell: pwsh
+        run: |
+          $distribution = "Build/Distribution"
+          New-Item -ItemType Directory -Force "$distribution/Game" | Out-Null
+          Copy-Item Build/Game/Blockverse.exe "$distribution/Game/Blockverse.exe"
+          Copy-Item "Build/Launcher/BLOCKVERSE Launcher.exe" "$distribution/BLOCKVERSE Launcher.exe"
+          Copy-Item README.md "$distribution/README.txt"
+          Compress-Archive -Path "$distribution/*" -DestinationPath Build/BLOCKVERSE-Prototype-Windows.zip -CompressionLevel Optimal
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: blockverse-prototype-windows
+          path: Build/BLOCKVERSE-Prototype-Windows.zip

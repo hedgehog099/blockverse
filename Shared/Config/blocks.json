@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "blocks": [
+    { "id": 1, "key": "grass", "display_name": "Grass", "solid": true, "breakable": true },
+    { "id": 2, "key": "soil", "display_name": "Soil", "solid": true, "breakable": true },
+    { "id": 3, "key": "stone", "display_name": "Stone", "solid": true, "breakable": true },
+    { "id": 4, "key": "sand", "display_name": "Sand", "solid": true, "breakable": true },
+    { "id": 5, "key": "wood", "display_name": "Wood", "solid": true, "breakable": true }
+  ]
+}
